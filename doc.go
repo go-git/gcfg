@@ -25,8 +25,10 @@
 //   - gcfg reads what git writes or documents, and refuses other forms git
 //     merely tolerates, failing closed with an error. These are accepted by
 //     git and refused here: `[.x]`, `[x.]` and `[.]` (empty section or
-//     subsection name), `[a.b "C"]` and `[a.b ""]` (both forms in one header)
-//     and text after a header on its line (`[a.b]k=v`, as in `[a]k=v`)
+//     subsection name) and `[a.b "C"]` and `[a.b ""]` (both forms in one header)
+//   - a variable may follow a header on its line, as git documents (`[core]
+//     bare = true`, `[a.b]k=v`). A second header on the line (`[a][b]`) is one
+//     of the forms git tolerates, so it is refused
 //   - an empty subsection name, as in `[sec ""]`, is stored like `[sec]`, with
 //     an empty subsection name, by the `Read*Into` functions and
 //     `ReadWithCallback`. Git keeps them apart (`sec..key` against
