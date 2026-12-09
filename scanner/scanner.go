@@ -230,22 +230,34 @@ func (s *Scanner) scanLegacyName() string {
 }
 
 // val indicate if we are scanning a value (vs a header)
+//
+// In a value only \\, \", \n, \t, \b and a backslash before a line break are
+// escapes. In a subsection name git drops the backslash and keeps the next
+// character, so "a\y" is the subsection ay, but it rejects a line break.
 func (s *Scanner) scanEscape(val bool) error {
 	offs := s.offset
 	ch := s.ch
 	s.next() // always make progress
 	switch ch {
-	case '\\', '"', '\n':
+	case '\\', '"':
 		// ok
-	case 'n', 't', 'b':
+	case '\n':
 		if val {
 			break // ok
 		}
-		fallthrough
-	default:
 		err := s.error(offs, "unknown escape sequence")
 		if err != nil {
 			return err
+		}
+	case 'n', 't', 'b':
+		// ok in a value, and in a subsection name, where the backslash is
+		// dropped
+	default:
+		if val || ch < 0 {
+			err := s.error(offs, "unknown escape sequence")
+			if err != nil {
+				return err
+			}
 		}
 	}
 	return nil

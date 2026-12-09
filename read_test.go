@@ -143,8 +143,8 @@ var readtests = []struct {
 	// a CR after a backslash only folds as part of CRLF
 	{"\n[section]\nname=\"a\\\rb\"", &cBasic{}, false},
 	{"\n[section]\nname=val\\", &cBasic{}, false},
-	// {"\n[sub \"A\\\n\"]\nname=value", &cSubs{}, false},
-	{"\n[sub \"A\\\t\"]\nname=value", &cSubs{}, false},
+	{"\n[sub \"A\\\n\"]\nname=value", &cSubs{}, false},
+	{"\n[sub \"A\\\t\"]\nname=value", &cSubs{map[string]*cSubsS1{"A\t": {"value"}}}, true},
 	// broken line
 	// {"[section]\nname=value \\\n value", &cBasic{Section: cBasicS1{Name: "value  value"}}, true},
 	// {"[section]\nname=\"value \\\n value\"", &cBasic{}, false},
@@ -1068,5 +1068,65 @@ func TestReadEventsPositions(t *testing.T) {
 		if !reflect.DeepEqual(got, tt.want) {
 			t.Errorf("positions=%v: want %+v, got %+v", tt.positions, tt.want, got)
 		}
+	}
+}
+
+// Git drops a backslash in a subsection name and keeps the character after
+// it, so "x\y" is the subsection xy and "\t" is t. A quote or a backslash
+// stays a quote or a backslash. The expected subsection is what git config
+// --list reports for the same text.
+func TestReadSubsectionBackslash(t *testing.T) {
+	gitBin, err := exec.LookPath("git")
+	if err != nil {
+		t.Log("git not found, only the expected subsections are checked")
+	}
+	for _, tt := range []struct {
+		name, text, sub string
+	}{
+		{"other character", "[a \"x\\y\"]\n\tk = v\n", "xy"},
+		{"windows path", "[a \"C:\\Users\\me\"]\n\tk = v\n", "C:Usersme"},
+		{"letters that escape in values", "[a \"\\n\\t\\b\"]\n\tk = v\n", "ntb"},
+		{"quote", "[a \"x\\\"y\"]\n\tk = v\n", "x\"y"},
+		{"backslash", "[a \"x\\\\y\"]\n\tk = v\n", "x\\y"},
+		{"before the closing quote", "[a \"x\\\\\"]\n\tk = v\n", "x\\"},
+		{"unicode", "[a \"\\é\"]\n\tk = v\n", "é"},
+		{"before a lone CR", "[a \"x\\\ry\"]\n\tk = v\n", "x\ry"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := readCallbacks(t, tt.text)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := [][]string{{"a", tt.sub, "", "", "true"}, {"a", tt.sub, "k", "v", "false"}}
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("want %q, got %q", want, got)
+			}
+			if gitBin == "" {
+				return
+			}
+			file := filepath.Join(t.TempDir(), "config")
+			if err := os.WriteFile(file, []byte(tt.text), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			out, err := exec.Command(gitBin, "config", "--file", file, "--list").Output()
+			if err != nil {
+				t.Fatalf("git rejects the text: %v", err)
+			}
+			if want := "a." + tt.sub + ".k=v\n"; string(out) != want {
+				t.Errorf("git reads %q, expected %q", out, want)
+			}
+		})
+	}
+}
+
+// A backslash before a line break, or at the end of the input, is an error in
+// a subsection name, as it is for git.
+func TestReadSubsectionBackslashRefused(t *testing.T) {
+	for _, text := range []string{"[a \"x\\\ny\"]\n", "[a \"x\\\r\ny\"]\n", "[a \"x\\", "[a \"x\\\n"} {
+		t.Run(text, func(t *testing.T) {
+			if _, err := readCallbacks(t, text); err == nil {
+				t.Fatal("expected an error")
+			}
+		})
 	}
 }

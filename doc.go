@@ -140,7 +140,7 @@
 //   - move TODOs to issue tracker (eventually)
 //   - syntax
 //   - reconsider valid escape sequences
-//     (gitconfig doesn't support \r in value, \t in subsection name, etc.)
+//     (gitconfig doesn't support \r in value, etc.)
 //   - reading / parsing gcfg files
 //   - define internal representation structure
 //   - support multiple inputs (readers, strings, files)
