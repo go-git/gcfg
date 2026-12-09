@@ -636,7 +636,6 @@ func TestReadLegacySubsectionHeaderNotAHeader(t *testing.T) {
 // character or token, not at the start of the header.
 //
 //   - [.x], [x.] and [.] have an empty section or subsection name.
-//   - Text after the header on the same line is refused for [a] as well.
 //   - A mixed header such as [a.b "C"] would need a rule for which of the
 //     two subsections wins.
 func TestReadLegacySubsectionHeaderRefused(t *testing.T) {
@@ -653,11 +652,8 @@ func TestReadLegacySubsectionHeaderRefused(t *testing.T) {
 		{"[.x]\n", "1:2: illegal character U+002E '.'"},
 		{"[x.]\n", "1:3: illegal character U+002E '.'"},
 		{"[.]\n", "1:2: illegal character U+002E '.'"},
-		{"[a.b]garbage\n", "1:6: expected EOL, EOF, or comment"},
-		{"[a.b]k = v\n", "1:6: expected EOL, EOF, or comment"},
 		{"[a.b \"C\"]\n", "1:3: illegal character U+002E '.'"},
 		{"[a.b \"\"]\n", "1:3: illegal character U+002E '.'"},
-		{"[s]\n[a.b]x\n", "2:6: expected EOL, EOF, or comment"},
 	} {
 		t.Run(tt.text, func(t *testing.T) {
 			_, err := readCallbacks(t, tt.text)
@@ -724,6 +720,9 @@ func TestReadLegacySubsectionHeaderRandom(t *testing.T) {
 		}
 		line := string(b)
 		got, err := readCallbacks(t, line+"\n")
+		if i := strings.IndexByte(line, ']'); i >= 0 && strings.TrimSpace(line[i+1:]) != "" {
+			continue // a variable may follow the header on its line
+		}
 		name, ok := strings.CutPrefix(line, "[")
 		if ok {
 			name, ok = strings.CutSuffix(name, "]")
@@ -1068,5 +1067,98 @@ func TestReadEventsPositions(t *testing.T) {
 		if !reflect.DeepEqual(got, tt.want) {
 			t.Errorf("positions=%v: want %+v, got %+v", tt.positions, tt.want, got)
 		}
+	}
+}
+
+// Git lets a variable follow a header on the same line.
+// The expected options are what git config --list reports for the same text.
+func TestReadSameLineAfterHeader(t *testing.T) {
+	gitBin, err := exec.LookPath("git")
+	if err != nil {
+		t.Log("git not found, only the expected events are checked")
+	}
+	for _, tt := range []struct {
+		name, text string
+		want       []string // git config --list lines
+	}{
+		{"variable", "[core] bare = true\n", []string{"core.bare=true"}},
+		{"no space", "[core]bare=true\n", []string{"core.bare=true"}},
+		{"tab", "[core]\tbare = true\n", []string{"core.bare=true"}},
+		{"subsection", "[remote \"origin\"] url = u\n", []string{"remote.origin.url=u"}},
+		{"legacy subsection", "[remote.Origin] url = u\n", []string{"remote.origin.url=u"}},
+		{"no value", "[core] bare\n", []string{"core.bare"}},
+		{"no final newline", "[core] bare = true", []string{"core.bare=true"}},
+		{"trailing comment", "[core] bare = true ; c\n", []string{"core.bare=true"}},
+		{"legacy subsection no space", "[a.b]garbage\n", []string{"a.b.garbage"}},
+		{"legacy subsection variable", "[a.b]k = v\n", []string{"a.b.k=v"}},
+		{"legacy subsection after a header", "[s]\n[a.b]x\n", []string{"a.b.x"}},
+		{"later line", "[a] x = 1\n\ty = 2\n", []string{"a.x=1", "a.y=2"}},
+		{"value keeps the line", "[a] x = [b] y = 2\n", []string{"a.x=[b] y = 2"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := readCallbacks(t, tt.text)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var lines []string
+			for _, r := range got {
+				if r[4] == "true" && r[2] == "" {
+					continue // header
+				}
+				name := strings.ToLower(r[0]) + "."
+				if r[1] != "" {
+					name += r[1] + "."
+				}
+				name += strings.ToLower(r[2])
+				if r[4] == "false" {
+					name += "=" + r[3]
+				}
+				lines = append(lines, name)
+			}
+			if !reflect.DeepEqual(lines, tt.want) {
+				t.Errorf("want %q, got %q", tt.want, lines)
+			}
+			if gitBin == "" {
+				return
+			}
+			file := filepath.Join(t.TempDir(), "config")
+			if err := os.WriteFile(file, []byte(tt.text), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			out, err := exec.Command(gitBin, "config", "--file", file, "--list").Output()
+			if err != nil {
+				t.Fatalf("git rejects the text: %v", err)
+			}
+			if want := strings.Join(tt.want, "\n") + "\n"; string(out) != want {
+				t.Errorf("git reads %q, expected %q", out, want)
+			}
+		})
+	}
+}
+
+// Anything else after a header is still an error, as it is for git, and so is
+// another header: git tolerates [a][b] but does not document it.
+func TestReadHeaderFollowedByJunk(t *testing.T) {
+	for _, tt := range []struct {
+		text string
+		want string // error prefix: position and message
+	}{
+		{"[a] = v\n", "1:5: expected EOL, EOF, or comment"},
+		{"[a] \"x\"\n", "1:5: expected EOL, EOF, or comment"},
+		{"[a] ]\n", "1:5: expected EOL, EOF, or comment"},
+		{"[a] 1\n", "1:5: expected EOL, EOF, or comment"},
+		{"[a.b] = v\n", "1:7: expected EOL, EOF, or comment"},
+		{"[a][b]\n", "1:4: expected EOL, EOF, or comment"},
+		{"[a] [b.c] k = v\n", "1:5: expected EOL, EOF, or comment"},
+	} {
+		t.Run(tt.text, func(t *testing.T) {
+			_, err := readCallbacks(t, tt.text)
+			if err == nil {
+				t.Fatal("expected an error")
+			}
+			if !strings.HasPrefix(err.Error(), tt.want) {
+				t.Errorf("want %q in error, got %q", tt.want, err)
+			}
+		})
 	}
 }

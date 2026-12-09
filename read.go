@@ -153,7 +153,11 @@ func read(callback func(Event) error,
 			if err != nil {
 				return err
 			}
-			if tok != token.EOL && tok != token.EOF && tok != token.COMMENT {
+			// git lets a variable follow a header on the same line, so
+			// [core] bare = true is valid. Another header, as in [a][b], is
+			// refused.
+			if tok != token.EOL && tok != token.EOF && tok != token.COMMENT &&
+				tok != token.IDENT {
 				if err, fatal := joinNonFatal(accErr, errfn("expected EOL, EOF, or comment")); fatal {
 					return err
 				}
