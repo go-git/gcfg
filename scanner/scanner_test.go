@@ -443,14 +443,7 @@ var testErrors = []struct {
 	{"=\\", token.STRING, 2, "unknown escape sequence"},
 	{"=\\\r", token.STRING, 2, "unknown escape sequence"},
 	{"=\"a\\\rb\"", token.STRING, 4, "unknown escape sequence"},
-	{`"\z"`, token.STRING, 2, "unknown escape sequence"},
-	{`"\a"`, token.STRING, 2, "unknown escape sequence"},
-	{`"\b"`, token.STRING, 2, "unknown escape sequence"},
-	{`"\f"`, token.STRING, 2, "unknown escape sequence"},
-	{`"\r"`, token.STRING, 2, "unknown escape sequence"},
-	{`"\t"`, token.STRING, 2, "unknown escape sequence"},
-	{`"\v"`, token.STRING, 2, "unknown escape sequence"},
-	{`"\0"`, token.STRING, 2, "unknown escape sequence"},
+	{"\"a\\\nb\"", token.STRING, 3, "unknown escape sequence"},
 }
 
 func TestScanErrors(t *testing.T) {

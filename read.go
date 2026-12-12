@@ -12,6 +12,25 @@ import (
 
 var unescape = map[rune]rune{'\\': '\\', '"': '"', 'n': '\n', 't': '\t', 'b': '\b'}
 
+// unquoteSubsection returns the name in a quoted subsection literal. Git
+// drops a backslash and keeps the character after it, whatever it is.
+func unquoteSubsection(s string) (string, error) {
+	u, esc := make([]rune, 0, len(s)), false
+	for _, c := range strings.TrimPrefix(s, `"`) {
+		switch {
+		case esc:
+			u, esc = append(u, c), false
+		case c == '\\':
+			esc = true
+		case c == '"':
+			return string(u), nil
+		default:
+			u = append(u, c)
+		}
+	}
+	return "", ErrMissingEndQuote
+}
+
 // no error: invalid literals should be caught by scanner
 func unquote(s string) (string, error) {
 	u, q, esc := make([]rune, 0, len(s)), false, false
@@ -128,7 +147,7 @@ func read(callback func(Event) error,
 				}
 			}
 			if tok == token.STRING {
-				ss, err := unquote(lit)
+				ss, err := unquoteSubsection(lit)
 				if err != nil {
 					return err
 				}
